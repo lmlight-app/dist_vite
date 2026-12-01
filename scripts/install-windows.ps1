@@ -1,7 +1,7 @@
 
 # DigitalBase installer for Windows (run as a normal user; the bundled PostgreSQL goes into the install folder)
 #   irm https://pub-a2cab4360f1748cab5ae1c0f12cddc0a.r2.dev/vite-scripts/install-windows.ps1 | iex
-# Downloads the binary and hands over to `api.exe setup` (the same installer as Linux: database, .env, db command, start at logon)
+# Downloads the binary and hands over to `api.exe setup` (the same installer as Linux: database, .env, db command; Windows runs while `db start` is open, like macOS)
 $ErrorActionPreference = "Stop"
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
