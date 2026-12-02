@@ -42,13 +42,31 @@ case "$TAG" in a*)
   DESKTOP_DIR=$(mktemp -d)
   trap "rm -rf $DESKTOP_DIR" EXIT
   for asset in digitalbase-desktop-macos-arm64.dmg digitalbase-desktop-macos-arm64.dmg.sha256 \
-               digitalbase-desktop-windows-x64-setup.exe digitalbase-desktop-windows-x64-setup.exe.sha256; do
+               digitalbase-desktop-macos-arm64.app.tar.gz digitalbase-desktop-macos-arm64.app.tar.gz.sig \
+               digitalbase-desktop-windows-x64-setup.exe digitalbase-desktop-windows-x64-setup.exe.sha256 \
+               digitalbase-desktop-windows-x64-setup.exe.sig; do
     gh release download "$TAG" --repo "$REPO" -p "$asset" -D "$DESKTOP_DIR" 2>/dev/null \
       && echo "  ✓ $asset" \
       || echo "  - $asset (not in $TAG, skipping)"
   done
   ls "$DESKTOP_DIR"/digitalbase-desktop-* >/dev/null 2>&1 || { echo "[ERROR] $TAG has no desktop assets"; exit 1; }
   (cd "$DESKTOP_DIR" && for sum in *.sha256; do shasum -a 256 -c "$sum"; done)
+  # アプリのアップデート (Tauri の updater) が見る latest-<OS>-<CPU>.json。OS ごとに別のファイルにする
+  # (-macos / -windows のタグは片方だけ出すので、OS ごとにバージョンが違ってよいように)。中身は desktop-$TAG/ を指す
+  RAW="${TAG#a}"; RAW="${RAW%%-*}"; DAY="${RAW%%.*}"; BUILD=0
+  [ "$RAW" = "$DAY" ] || BUILD="${RAW#*.}"
+  VERSION="${DAY:2:2}.$((10#${DAY:4:2})).$((10#${DAY:6:2} * 10 + 10#$BUILD))"
+  for pair in "darwin-aarch64 digitalbase-desktop-macos-arm64.app.tar.gz" "windows-x86_64 digitalbase-desktop-windows-x64-setup.exe"; do
+    set -- $pair
+    [ -f "$DESKTOP_DIR/$2.sig" ] || continue
+    python3 - "$1" "$VERSION" "$(cat "$DESKTOP_DIR/$2.sig")" "https://pub-a2cab4360f1748cab5ae1c0f12cddc0a.r2.dev/desktop-$TAG/$2" "$DESKTOP_DIR/latest-$1.json" <<'PY'
+import json, sys, datetime
+platform, version, signature, url, out = sys.argv[1:]
+json.dump({"version": version, "pub_date": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "platforms": {platform: {"signature": signature, "url": url}}}, open(out, "w"), indent=2)
+PY
+    echo "  ✓ latest-$1.json (version $VERSION)"
+  done
   rclone copy "$DESKTOP_DIR/" "$BUCKET/desktop-latest/" --progress
   rclone copy "$DESKTOP_DIR/" "$BUCKET/desktop-$TAG/" --progress
   echo "Done."
