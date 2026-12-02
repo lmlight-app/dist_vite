@@ -41,13 +41,25 @@ echo "Promoting $TAG → R2"
 case "$TAG" in a*)
   DESKTOP_DIR=$(mktemp -d)
   trap "rm -rf $DESKTOP_DIR" EXIT
+  # 落とした大きさを release の大きさと比べる。gh は途中で切れると途中までのファイルを残すので、
+  # そのまま上げると更新の .app.tar.gz が壊れる (2026-12-02: 218MB のうち 75MB だけ R2 に上がった)
+  SIZES="$(gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[] | "\(.name) \(.size)"')"
   for asset in digitalbase-desktop-macos-arm64.dmg digitalbase-desktop-macos-arm64.dmg.sha256 \
                digitalbase-desktop-macos-arm64.app.tar.gz digitalbase-desktop-macos-arm64.app.tar.gz.sig \
                digitalbase-desktop-windows-x64-setup.exe digitalbase-desktop-windows-x64-setup.exe.sha256 \
                digitalbase-desktop-windows-x64-setup.exe.sig; do
-    gh release download "$TAG" --repo "$REPO" -p "$asset" -D "$DESKTOP_DIR" 2>/dev/null \
-      && echo "  ✓ $asset" \
-      || echo "  - $asset (not in $TAG, skipping)"
+    want="$(printf '%s\n' "$SIZES" | awk -v n="$asset" '$1 == n { print $2 }')"
+    if [ -z "$want" ]; then echo "  - $asset (not in $TAG, skipping)"; continue; fi
+    got=""
+    for attempt in 1 2 3; do
+      rm -f "$DESKTOP_DIR/$asset"
+      gh release download "$TAG" --repo "$REPO" -p "$asset" -D "$DESKTOP_DIR" 2>/dev/null || true
+      got="$(stat -f%z "$DESKTOP_DIR/$asset" 2>/dev/null || stat -c%s "$DESKTOP_DIR/$asset" 2>/dev/null || echo 0)"
+      [ "$got" = "$want" ] && break
+      echo "  ! $asset: got $got of $want bytes (try $attempt)"
+    done
+    [ "$got" = "$want" ] || { echo "[ERROR] could not download $asset completely"; exit 1; }
+    echo "  ✓ $asset"
   done
   ls "$DESKTOP_DIR"/digitalbase-desktop-* >/dev/null 2>&1 || { echo "[ERROR] $TAG has no desktop assets"; exit 1; }
   (cd "$DESKTOP_DIR" && for sum in *.sha256; do shasum -a 256 -c "$sum"; done)
