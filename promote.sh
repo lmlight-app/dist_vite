@@ -35,6 +35,28 @@ fi
 
 echo "Promoting $TAG → R2"
 
+# デスクトップアプリ (a タグ、digitalbase の desktop-release.yml) は desktop-latest/ と desktop-$TAG/ にだけ置く。
+# CLI の latest.json・vite-*・スクリプトには触らない (触ると CLI の「最新」がデスクトップのバージョンにずれる)。
+# -macos / -windows のタグは片方だけなので、もう片方は desktop-latest/ に前のものが残る (copy は消さない)
+case "$TAG" in a*)
+  DESKTOP_DIR=$(mktemp -d)
+  trap "rm -rf $DESKTOP_DIR" EXIT
+  for asset in digitalbase-desktop-macos-arm64.dmg digitalbase-desktop-macos-arm64.dmg.sha256 \
+               digitalbase-desktop-windows-x64-setup.exe digitalbase-desktop-windows-x64-setup.exe.sha256; do
+    gh release download "$TAG" --repo "$REPO" -p "$asset" -D "$DESKTOP_DIR" 2>/dev/null \
+      && echo "  ✓ $asset" \
+      || echo "  - $asset (not in $TAG, skipping)"
+  done
+  ls "$DESKTOP_DIR"/digitalbase-desktop-* >/dev/null 2>&1 || { echo "[ERROR] $TAG has no desktop assets"; exit 1; }
+  (cd "$DESKTOP_DIR" && for sum in *.sha256; do shasum -a 256 -c "$sum"; done)
+  rclone copy "$DESKTOP_DIR/" "$BUCKET/desktop-latest/" --progress
+  rclone copy "$DESKTOP_DIR/" "$BUCKET/desktop-$TAG/" --progress
+  echo "Done."
+  echo "Public URL: https://pub-a2cab4360f1748cab5ae1c0f12cddc0a.r2.dev/desktop-latest/"
+  exit 0
+  ;;
+esac
+
 TMPDIR=$(mktemp -d)
 trap "rm -rf $TMPDIR" EXIT
 
