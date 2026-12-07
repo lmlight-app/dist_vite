@@ -1,4 +1,3 @@
-#   irm https://pub-a2cab4360f1748cab5ae1c0f12cddc0a.r2.dev/vite-scripts/install-office.ps1 | iex
 
 $ErrorActionPreference = "Stop"
 
