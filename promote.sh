@@ -1,7 +1,9 @@
 #!/bin/bash
 # Promote a GitHub Release to Cloudflare R2 (production CDN)
 # Usage: ./promote.sh [tag]
-#   tag: e.g. vite1.0.0 (default: latest)
+#   (なし)         最新のサーバー版 (x タグ)
+#   desktop        最新のデスクトップアプリ (a タグ)
+#   x20261217 など  そのタグ
 set -e
 
 REPO="lmlight-app/dist_vite"
@@ -31,6 +33,13 @@ ASSETS=(
 if [ "$TAG" = "latest" ]; then
   TAG=$(gh release view --repo "$REPO" --json tagName -q .tagName)
   echo "Latest tag: $TAG"
+fi
+
+if [ "$TAG" = "desktop" ]; then
+  TAG=$(gh release list --repo "$REPO" --limit 100 --json tagName,publishedAt \
+    -q '[.[] | select(.tagName | test("^a[0-9]"))] | sort_by(.publishedAt) | last | .tagName // empty')
+  [ -n "$TAG" ] || { echo "[ERROR] no desktop release (a*) found"; exit 1; }
+  echo "Latest desktop tag: $TAG"
 fi
 
 echo "Promoting $TAG → R2"
