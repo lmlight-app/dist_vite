@@ -158,7 +158,7 @@ digitalbase serve
 
 ```bash
 curl -fsSL https://pub-a2cab4360f1748cab5ae1c0f12cddc0a.r2.dev/vite-scripts/install-docker.sh | bash
-# → http://localhost:8000  (admin@local / admin123)
+# → http://localhost:8000  (最初の画面で管理者を登録)
 curl -fsSL .../install-docker.sh | bash -s -- --platform cuda       # vLLM も同じ stack で（NVIDIA。AMD は rocm、Intel は xpu）
 curl -fsSL .../install-docker.sh | bash -s -- --version 26.10.52    # 版を固定（latest で固定を外す）
 curl -fsSL .../install-docker.sh | bash -s -- --port 8080
@@ -315,7 +315,7 @@ Linux (systemd) では `db restart` / `db status` / `db logs` も使えます。
 
 - ローカル: http://localhost:8000
 - LAN: 起動時に LAN IP 表示、他 PC / モバイルからアクセス可
-- 初回ログイン: `admin@local` / `admin123`（ログイン後にパスワードの変更が必要です）
+- 初回: 最初の画面でログイン ID とパスワードを登録します（登録したアカウントが管理者になります）
 
 ---
 
