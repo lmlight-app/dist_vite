@@ -20,7 +20,6 @@ get_model_size() {
         medium)       echo "1.5GB" ;;
         large)        echo "3.0GB" ;;
         distil-large) echo "1.5GB" ;;
-        *)            echo "unknown" ;;
     esac
 }
 
@@ -82,19 +81,13 @@ if [ "$MODEL_NAME" = "distil-large" ] && [ "$FORMAT" != "ct2" ]; then
     exit 1
 fi
 
-IS_SOURCE=false
-[ -f "${INSTALL_DIR}/pyproject.toml" ] && IS_SOURCE=true
-
 MODEL_SIZE="$(get_model_size "$MODEL_NAME")"
 
 if [ "$FORMAT" = "ggml" ]; then
-    if [ "$MODEL_NAME" = "large" ]; then
-        MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3.bin"
-        MODEL_FILE="${MODEL_DIR}/ggml-large-v3.bin"
-    else
-        MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-${MODEL_NAME}.bin"
-        MODEL_FILE="${MODEL_DIR}/ggml-${MODEL_NAME}.bin"
-    fi
+    GGML_FILE="ggml-${MODEL_NAME}.bin"
+    [ "$MODEL_NAME" != "large" ] || GGML_FILE="ggml-large-v3.bin"
+    MODEL_URL="https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${GGML_FILE}"
+    MODEL_FILE="${MODEL_DIR}/${GGML_FILE}"
 else
     case "$MODEL_NAME" in
         large)        CT2_REPO="Systran/faster-whisper-large-v3" ;;
@@ -118,7 +111,7 @@ if [ ! -d "$INSTALL_DIR" ]; then
     exit 1
 fi
 
-if [ "$FORMAT" = "ct2" ] && [ "$IS_SOURCE" = false ]; then
+if [ "$FORMAT" = "ct2" ] && [ ! -f "${INSTALL_DIR}/pyproject.toml" ]; then
     echo "[ERROR] この配布はバイナリ版 (whisper.cpp 同梱) のため、--gpu / --ct2 は使えません。"
     echo "   オプション無しで再実行すると whisper.cpp 用 (ggml) のモデルを配置します。"
     echo "   faster-whisper / CUDA を使う場合はソース版 (pyproject.toml がある配布) で実行してください。"
