@@ -3,6 +3,7 @@
 # Usage: ./promote.sh [tag]
 #   (なし)         最新のサーバー版 (x タグ)
 #   desktop        最新のデスクトップアプリ (a タグ)
+#   docker [x タグ] Docker のイメージ。最新のサーバー版 (か、そのタグ) の Linux の実行ファイルから作って Docker Hub に上げる
 #   x20261217 など  そのタグ
 set -e
 
@@ -33,6 +34,28 @@ ASSETS=(
 if [ "$TAG" = "latest" ]; then
   TAG=$(gh release view --repo "$REPO" --json tagName -q .tagName)
   echo "Latest tag: $TAG"
+fi
+
+# Docker のイメージは release の Linux 本体からここで作る (deb/rpm と同じ。CI の runner は使わない。この機の Docker と
+# Docker Hub へのログインが要る)。イメージの作り方は digitalbase の api/Dockerfile と scripts/build-docker.sh
+if [ "$TAG" = "docker" ]; then
+  TAG="${2:-}"
+  if [ -z "$TAG" ]; then
+    TAG=$(gh release list --repo "$REPO" --limit 100 --json tagName,publishedAt \
+      -q '[.[] | select(.tagName | test("^x[0-9]+(\\.[0-9]+)?$"))] | sort_by(.publishedAt) | last | .tagName // empty')
+    [ -n "$TAG" ] || { echo "[ERROR] no server release (x*) found"; exit 1; }
+    echo "Latest server tag: $TAG"
+  fi
+  NAMES="$(gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[].name')"
+  for asset in lmlight-vite-linux-amd64 lmlight-vite-linux-arm64; do
+    printf '%s\n' "$NAMES" | grep -qx "$asset" || { echo "[ERROR] $TAG has no $asset"; exit 1; }
+  done
+  DOCKER_BUILD="${DB_DOCKER_BUILD:-$(cd "$(dirname "$0")/../digitalbase/scripts" 2>/dev/null && pwd || true)/build-docker.sh}"
+  [ -f "$DOCKER_BUILD" ] || { echo "[ERROR] digitalbase/scripts/build-docker.sh not found; set DB_DOCKER_BUILD"; exit 1; }
+  echo "Promoting $TAG → Docker Hub"
+  bash "$DOCKER_BUILD" "$TAG"
+  echo "Done."
+  exit 0
 fi
 
 if [ "$TAG" = "desktop" ]; then
