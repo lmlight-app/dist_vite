@@ -4,6 +4,7 @@
 #   (なし)         最新のサーバー版 (x タグ)
 #   desktop        最新のデスクトップアプリ (a タグ)
 #   docker [x タグ] Docker のイメージ。最新のサーバー版 (か、そのタグ) の Linux の実行ファイルから作って Docker Hub に上げる
+#   pkg [x タグ]    deb と rpm。最新のサーバー版 (か、そのタグ) の Linux の実行ファイルから作って R2 に上げる
 #   x20261217 など  そのタグ
 set -e
 
@@ -36,16 +37,29 @@ if [ "$TAG" = "latest" ]; then
   echo "Latest tag: $TAG"
 fi
 
-# Docker のイメージは release の Linux 本体からここで作る (deb/rpm と同じ。CI の runner は使わない。この機の Docker と
-# Docker Hub へのログインが要る)。イメージの作り方は digitalbase の api/Dockerfile と scripts/build-docker.sh
-if [ "$TAG" = "docker" ]; then
-  TAG="${2:-}"
+# docker と pkg の対象。指定が無ければ最新の x タグ (-linux などの試しは選ばない)
+server_tag() {
+  TAG="$1"
   if [ -z "$TAG" ]; then
     TAG=$(gh release list --repo "$REPO" --limit 100 --json tagName,publishedAt \
       -q '[.[] | select(.tagName | test("^x[0-9]+(\\.[0-9]+)?$"))] | sort_by(.publishedAt) | last | .tagName // empty')
     [ -n "$TAG" ] || { echo "[ERROR] no server release (x*) found"; exit 1; }
     echo "Latest server tag: $TAG"
   fi
+}
+
+# タグ x20261012.4 → "26.10.124" (年.月.(日×10 + その日の枝番))。digitalbase の api/scripts/release_version.sh と同じ規則
+version_of() {
+  local raw="${1#[xa]}" day build=0
+  raw="${raw%%-*}"; day="${raw%%.*}"
+  [ "$raw" = "$day" ] || build="${raw#*.}"
+  echo "${day:2:2}.$((10#${day:4:2})).$((10#${day:6:2} * 10 + 10#$build))"
+}
+
+# Docker のイメージは release の Linux 本体からここで作る (deb/rpm と同じ。CI の runner は使わない。この機の Docker と
+# Docker Hub へのログインが要る)。イメージの作り方は digitalbase の api/Dockerfile と scripts/build-docker.sh
+if [ "$TAG" = "docker" ]; then
+  server_tag "${2:-}"
   NAMES="$(gh release view "$TAG" --repo "$REPO" --json assets -q '.assets[].name')"
   for asset in lmlight-vite-linux-amd64 lmlight-vite-linux-arm64; do
     printf '%s\n' "$NAMES" | grep -qx "$asset" || { echo "[ERROR] $TAG has no $asset"; exit 1; }
@@ -93,6 +107,33 @@ upload() {
   for dest in "$@"; do rclone copy "$BUCKET/$first/" "$BUCKET/$dest/" --files-from <(ls "$dir") --progress; done
 }
 
+# deb/rpm は release の Linux 本体からここで作る (CI の runner は使わない。nfpm か Docker が要る)。
+# 本体とは別に打つ。latest.json とスクリプトには触らない。1 つでも作れなければ何も上げない
+if [ "$TAG" = "pkg" ]; then
+  server_tag "${2:-}"
+  PKG_BUILD="${DB_PKG_DIR:-$(cd "$(dirname "$0")/../digitalbase/pkg" 2>/dev/null && pwd || true)}/build-packages.sh"
+  [ -f "$PKG_BUILD" ] || { echo "[ERROR] digitalbase/pkg/build-packages.sh not found; set DB_PKG_DIR"; exit 1; }
+  BIN_DIR=$(mktemp -d); OUT_DIR=$(mktemp -d)
+  trap 'rm -rf "$BIN_DIR" "$OUT_DIR"' EXIT
+  echo "Promoting $TAG (deb/rpm) → R2"
+  SIZES="$(release_sizes "$TAG")"
+  for arch in amd64 arm64; do
+    for asset in "lmlight-vite-linux-$arch" "lmlight-vite-linux-$arch.sha256"; do
+      fetch "$TAG" "$asset" "$BIN_DIR"
+      [ -f "$BIN_DIR/$asset" ] || { echo "[ERROR] $TAG has no $asset"; exit 1; }
+    done
+  done
+  (cd "$BIN_DIR" && shasum -a 256 -c ./*.sha256)
+  echo "Building deb/rpm..."
+  bash "$PKG_BUILD" "$BIN_DIR" "$TAG" "$OUT_DIR"
+  for package in digitalbase-{amd64,arm64}.{deb,rpm}; do
+    [ -s "$OUT_DIR/$package" ] && [ -s "$OUT_DIR/$package.sha256" ] || { echo "[ERROR] $package was not built. Nothing was uploaded"; exit 1; }
+  done
+  upload "$OUT_DIR" "vite-$TAG" "vite-$(version_of "$TAG")" vite-latest
+  echo "Done."
+  exit 0
+fi
+
 echo "Promoting $TAG → R2"
 
 # デスクトップアプリ (a タグ、digitalbase の desktop-release.yml) は desktop-latest/ と desktop-$TAG/ にだけ置く。
@@ -112,9 +153,7 @@ case "$TAG" in a*)
   (cd "$DESKTOP_DIR" && for sum in *.sha256; do shasum -a 256 -c "$sum"; done)
   # アプリのアップデート (Tauri の updater) が見る latest-<OS>-<CPU>.json。OS ごとに別のファイルにする
   # (-macos / -windows のタグは片方だけ出すので、OS ごとにバージョンが違ってよいように)。中身は desktop-$TAG/ を指す
-  RAW="${TAG#a}"; RAW="${RAW%%-*}"; DAY="${RAW%%.*}"; BUILD=0
-  [ "$RAW" = "$DAY" ] || BUILD="${RAW#*.}"
-  VERSION="${DAY:2:2}.$((10#${DAY:4:2})).$((10#${DAY:6:2} * 10 + 10#$BUILD))"
+  VERSION="$(version_of "$TAG")"
   for pair in "darwin-aarch64 digitalbase-desktop-macos-arm64.app.tar.gz" "windows-x86_64 digitalbase-desktop-windows-x64-setup.exe"; do
     set -- $pair
     [ -f "$DESKTOP_DIR/$2.sig" ] || continue
@@ -143,15 +182,6 @@ ls "$TMPDIR"/lmlight-vite-* >/dev/null 2>&1 || { echo "[ERROR] $TAG has no serve
 # Windows の .sha256 は行末が CRLF
 (cd "$TMPDIR" && for sum in *.sha256; do tr -d '\r' < "$sum" | shasum -a 256 -c -; done)
 
-# deb/rpm は release の Linux 本体からここで作る (CI の runner は使わない。nfpm か Docker が要る)
-PKG_DIR="${DB_PKG_DIR:-$(cd "$(dirname "$0")/../digitalbase/pkg" 2>/dev/null && pwd || true)}"
-echo "Building deb/rpm..."
-if [ -n "$PKG_DIR" ] && [ -x "$PKG_DIR/build-packages.sh" ]; then
-  "$PKG_DIR/build-packages.sh" "$TMPDIR" "$TAG" || echo "  - deb/rpm (failed, skipping)"
-else
-  echo "  - deb/rpm (digitalbase/pkg not found; set DB_PKG_DIR, skipping)"
-fi
-
 # pgvector (Windows) zip は本線 release (x*) とは独立した固定タグ release
 # 'pgvector-latest' に置かれる (release-pgvector-windows.yml が rolling 上書き)。
 # 固定タグを直接参照するので、x* の本数・latest に一切依存しない。版非依存の固定名
@@ -161,12 +191,9 @@ echo "Downloading pgvector (Windows) assets from $PGVEC_TAG release..."
 SIZES="$(release_sizes "$PGVEC_TAG")"
 for asset in $(printf '%s\n' "$SIZES" | awk '$1 ~ /^pgvector-pg.*-windows-x64\.zip/ { print $1 }'); do fetch "$PGVEC_TAG" "$asset" "$TMPDIR"; done
 
-# latest.json: app 内の「最新状況を確認」と installer が参照するバージョン (タグ x20261012.4 → "26.10.124"、
-# 年.月.(日×10 + その日の枝番)。digitalbase の api/scripts/release_version.sh と同じ規則)。
+# latest.json: app 内の「最新状況を確認」と installer が参照するバージョン。
 # 推論エンジンのバージョンは各機械で決める (installer の --vllm-version / 管理画面の「バージョンを変更」、無ければ latest)
-RAW="${TAG#x}"; RAW="${RAW%%-*}"; DAY="${RAW%%.*}"; BUILD=0
-[ "$RAW" = "$DAY" ] || BUILD="${RAW#*.}"
-VERSION="${DAY:2:2}.$((10#${DAY:4:2})).$((10#${DAY:6:2} * 10 + 10#$BUILD))"
+VERSION="$(version_of "$TAG")"
 printf '{"version":"%s","released_at":"%s"}\n' "$VERSION" "$(date -u +%Y-%m-%d)" > "$TMPDIR/latest.json"
 echo "  ✓ latest.json (version $VERSION)"
 
@@ -184,3 +211,4 @@ rclone copy "$SCRIPT_DIR/" "$BUCKET/vite-scripts/" --progress \
 
 echo "Done."
 echo "Public URL: https://pub-a2cab4360f1748cab5ae1c0f12cddc0a.r2.dev/vite-latest/"
+echo "deb/rpm are not included (vite-latest keeps the previous ones). Next: ./promote.sh pkg"
